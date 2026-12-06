@@ -110,7 +110,7 @@ impl DisassemblyEngine for IcedEngine {
             let start = decoder.position();
             decoder.decode_out(&mut ins);
             let end = decoder.position();
-            let bytes: String = code[start..end].iter().map(|b| format!("{b:02x}")).collect();
+            let bytes = hex(&code[start..end]);
             let (mnemonic, operands) = if ins.is_invalid() {
                 ("(bad)".to_string(), String::new())
             } else {
@@ -118,7 +118,7 @@ impl DisassemblyEngine for IcedEngine {
                 formatter.format(&ins, &mut text);
                 match text.split_once(' ') {
                     Some((m, o)) => (m.to_string(), o.to_string()),
-                    None => (text.clone(), String::new()),
+                    None => (std::mem::take(&mut text), String::new()),
                 }
             };
             let (flow, target) = if ins.is_invalid() { (None, None) } else { flow_of(&ins) };
@@ -135,6 +135,17 @@ impl DisassemblyEngine for IcedEngine {
         }
         Ok(false)
     }
+}
+
+/// Lower-case hex of `b` with one allocation (no per-byte formatting).
+fn hex(b: &[u8]) -> String {
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(b.len() * 2);
+    for &x in b {
+        s.push(D[(x >> 4) as usize] as char);
+        s.push(D[(x & 15) as usize] as char);
+    }
+    s
 }
 
 pub const YAXPEAX_ARM_ID: &str = "yaxpeax-arm";
@@ -223,7 +234,7 @@ impl DisassemblyEngine for Arm64Engine {
             if n.is_multiple_of(1024) {
                 ctx.check()?;
             }
-            let bytes: String = chunk.iter().map(|b| format!("{b:02x}")).collect();
+            let bytes = hex(chunk);
             let decoded = if chunk.len() == 4 { decoder.decode(&mut U8Reader::new(chunk)).ok() } else { None };
             let (mnemonic, operands, flow, target) = match decoded {
                 Some(ins) if ins.opcode != yaxpeax_arm::armv8::a64::Opcode::Invalid => {

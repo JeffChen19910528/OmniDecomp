@@ -19,7 +19,7 @@ pub fn cfg(a: &Analysis, function: u64, ctx: &Context) -> Result<CfgResult> {
 /// Like `cfg`, but reuses a disassembly and function list the caller already has (no second sweep).
 pub fn cfg_for(d: &Disassembly, known: &FunctionsResult, ranges: &[(u64, u64)], function: u64, ctx: &Context) -> Result<CfgResult> {
     let fn_starts: HashSet<u64> = known.functions.iter().map(|f| f.address).collect();
-    let map: HashMap<u64, &Instruction> = d.instructions.iter().map(|i| (i.address, i)).collect();
+    let map = InsIndex::new(&d.instructions);
     if !map.contains_key(&function) {
         return Err(Error::new(
             ErrorCode::InvalidArgument,
@@ -85,7 +85,7 @@ pub fn cfg_for(d: &Disassembly, known: &FunctionsResult, ranges: &[(u64, u64)], 
         let start = addrs[i];
         let mut count = 0;
         let last = loop {
-            let ins = map[&addrs[i]];
+            let ins = map.at(addrs[i]);
             let cur = addrs[i];
             count += 1;
             i += 1;
@@ -95,7 +95,7 @@ pub fn cfg_for(d: &Disassembly, known: &FunctionsResult, ranges: &[(u64, u64)], 
                 break cur;
             }
         };
-        let ins = map[&last];
+        let ins = map.at(last);
         let next = last + ins_len(ins);
         let mut successors = Vec::new();
         let mut exits_graph = false;
@@ -130,6 +130,33 @@ pub fn cfg_for(d: &Disassembly, known: &FunctionsResult, ranges: &[(u64, u64)], 
         truncated: truncated || d.truncated,
         notes: vec!["derived from linear-sweep disassembly; indirect jumps and jump tables are not resolved"],
     })
+}
+
+/// Address lookup over a disassembly. Instructions come out of a sweep already ordered by address, so a
+/// binary search needs no per-call O(n) hash map; a hash map is built only for unordered input.
+struct InsIndex<'a> {
+    list: &'a [Instruction],
+    map: Option<HashMap<u64, &'a Instruction>>,
+}
+
+impl<'a> InsIndex<'a> {
+    fn new(list: &'a [Instruction]) -> Self {
+        let sorted = list.windows(2).all(|w| w[0].address < w[1].address);
+        let map = (!sorted).then(|| list.iter().map(|i| (i.address, i)).collect());
+        InsIndex { list, map }
+    }
+    fn get(&self, a: &u64) -> Option<&'a Instruction> {
+        match &self.map {
+            Some(m) => m.get(a).copied(),
+            None => self.list.binary_search_by_key(a, |i| i.address).ok().map(|i| &self.list[i]),
+        }
+    }
+    fn contains_key(&self, a: &u64) -> bool {
+        self.get(a).is_some()
+    }
+    fn at(&self, a: u64) -> &'a Instruction {
+        self.get(&a).expect("address was visited")
+    }
 }
 
 /// Function-to-function call edges. A call is attributed to the nearest function start at or
