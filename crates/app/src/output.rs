@@ -14,6 +14,17 @@ pub fn write_output(path: &Path, content: &[u8], input: &Path) -> Result<()> {
     if path.as_os_str().is_empty() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(bad("output path must not be empty or contain '..'"));
     }
+    if cfg!(windows) {
+        // `file:stream` names an NTFS alternate data stream of `file`, and `CON`/`NUL`/`COM1`... are devices.
+        // Neither is a plain result file, and a stream of the input would sidestep the overwrite check below.
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+        if name.contains(':') || device {
+            return Err(bad("output file name must not contain ':' or be a reserved device name"));
+        }
+    }
     if path.is_dir() {
         return Err(bad("output path is a directory"));
     }
