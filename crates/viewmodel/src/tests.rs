@@ -222,3 +222,32 @@ fn no_disassembly_means_an_explicit_error_for_cfg() {
     assert!(l.call_graph().is_none());
     assert_eq!(l.function_containing(0), None);
 }
+
+#[test]
+fn indexed_lookups_agree_with_a_plain_scan() {
+    let (_d, l) = load_bytes(elf64_with_symbols());
+    let functions = &l.functions.as_ref().unwrap().functions;
+    let addresses = functions.iter().map(|f| f.address).chain(l.symbols.iter().filter_map(|s| s.address)).chain([0, u64::MAX]);
+    for a in addresses {
+        let scanned = functions
+            .iter()
+            .find(|f| f.address == a)
+            .and_then(|f| f.name.as_deref())
+            .or_else(|| l.symbols.iter().find(|s| s.address == Some(a)).map(|s| s.name.as_str()));
+        assert_eq!(l.name_at(a), scanned, "{a:#x}");
+    }
+    let ins = l.instructions();
+    assert!(l.rows().windows(2).all(|w| ins[w[0]].address <= ins[w[1]].address));
+    assert_eq!(l.rows().len(), ins.len());
+}
+
+#[test]
+fn filter_keeps_matching_rows_in_list_order() {
+    let (_d, l) = load_bytes(elf64_with_symbols());
+    assert_eq!(l.filter(List::Symbols, ""), (0..l.symbols.len()).collect::<Vec<_>>());
+    let first = l.symbols[0].name.to_uppercase();
+    assert!(l.filter(List::Symbols, &first).contains(&0), "case is ignored");
+    assert!(l.filter(List::Functions, "no such name").is_empty());
+    let f = &l.functions.as_ref().unwrap().functions;
+    assert!(l.filter(List::Functions, &format!("{:x}", f[0].address)).contains(&0), "address text matches");
+}

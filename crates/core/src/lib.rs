@@ -295,6 +295,29 @@ pub struct BinaryFormatInfo {
     pub sections: Vec<Section>,
 }
 
+impl BinaryFormatInfo {
+    /// What to add to a section's `virtual_address` to get an absolute address: PE sections store RVAs,
+    /// ELF and Mach-O store absolute addresses.
+    pub fn address_base(&self) -> u64 {
+        if self.format == Format::Pe {
+            self.image_base.unwrap_or(0)
+        } else {
+            0
+        }
+    }
+}
+
+impl Section {
+    /// Bytes of the section that are real file content of it: PE raw data is padded up to file alignment.
+    pub fn code_len(&self, format: Format) -> u64 {
+        if format == Format::Pe && self.virtual_size > 0 {
+            self.file_size.min(self.virtual_size)
+        } else {
+            self.file_size
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InputArtifact {
     pub size: u64,

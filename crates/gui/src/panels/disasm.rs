@@ -1,7 +1,7 @@
 //! Disassembly list.
 
 use crate::i18n::{tr, trf};
-use crate::widgets::{double_clicked, sorted_rows};
+use crate::widgets::double_clicked;
 use crate::{App, BottomTab};
 use eframe::egui::{self, Color32, FontId, RichText, TextFormat};
 use omnidecomp_viewmodel::{
@@ -22,7 +22,7 @@ impl App {
             return;
         };
         let bits = l.analysis.info.bits;
-        let order = sorted_rows(l);
+        let order = l.rows();
         let header = trf(lang, "{} {} - {} - {} instructions{}", &[&d.engine, &d.engine_version, d.arch.as_str(), &order.len().to_string(), if d.truncated { tr(lang, " (truncated by limit)") } else { "" }]);
         ui.label(RichText::new(header).weak());
         let font = FontId::monospace(self.settings.font_size);

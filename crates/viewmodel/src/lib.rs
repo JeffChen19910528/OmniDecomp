@@ -22,7 +22,7 @@ pub use loaded::{load, load_gated, Loaded};
 pub use mnemonic::{mnemonic_class, MnemonicClass};
 pub use omnidecomp_app::DecompileResult;
 pub use omnidecomp_plugins::{Locations, PluginRecord};
-pub use search::{parse_address, Hit, HitKind, Scope};
+pub use search::{parse_address, Hit, HitKind, List, Scope};
 pub use settings::{AddressFormat, Settings, Theme, MAX_FONT, MAX_SPACING, MIN_FONT};
 pub use task::{start_load, start_load_gated, Task};
 

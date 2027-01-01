@@ -1,33 +1,57 @@
 //! Function recovery and cross-references from a disassembly.
 
 use omnidecomp_core::{
-    Instruction, Context, Disassembly, ErrorCode, Format,
+    Instruction, Context, Disassembly, Format, BinaryFormatInfo,
     CrossReference, FunctionInfo, FunctionsResult, Result, Symbol,
 };
 use crate::analysis::{symbols, Analysis};
-use crate::disasm::{code_len, disassemble, rva_base, DisasmOptions};
+use crate::disasm::{disassemble, DisasmOptions};
+use crate::soft::{soft, UNREADABLE};
+
+/// Address ranges of the executable sections, sorted and merged so membership is a binary search.
+/// Object files can carry thousands of code sections, and every call target and symbol is tested.
+struct CodeRanges(Vec<(u64, u64)>);
+
+impl CodeRanges {
+    fn new(info: &BinaryFormatInfo) -> Self {
+        let base = info.address_base();
+        let mut all: Vec<(u64, u64)> = info
+            .sections
+            .iter()
+            .filter(|s| s.executable && s.file_size > 0)
+            .map(|s| {
+                let start = base.wrapping_add(s.virtual_address);
+                (start, start.saturating_add(s.code_len(info.format)))
+            })
+            .collect();
+        all.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(all.len());
+        for (lo, hi) in all {
+            match merged.last_mut() {
+                Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        CodeRanges(merged)
+    }
+
+    fn contains(&self, addr: u64) -> bool {
+        let i = self.0.partition_point(|r| r.0 <= addr);
+        i.checked_sub(1).is_some_and(|i| addr < self.0[i].1)
+    }
+}
 
 /// Functions are the union of the entry point, defined function symbols and direct call targets
 /// inside executable sections. Sizes are unknown, so none are reported.
-pub(crate) fn functions_from(
+pub fn functions_with_ranges(
     a: &Analysis,
     d: &Disassembly,
     syms: &[Symbol],
     ranges: &[(u64, u64)],
     ctx: &Context,
 ) -> Result<FunctionsResult> {
-    let base = rva_base(&a.info);
-    let code_ranges: Vec<(u64, u64)> = a
-        .info
-        .sections
-        .iter()
-        .filter(|s| s.executable && s.file_size > 0)
-        .map(|s| {
-            let start = base.wrapping_add(s.virtual_address);
-            (start, start.saturating_add(code_len(a.info.format, s)))
-        })
-        .collect();
-    let in_code = |addr: u64| code_ranges.iter().any(|(lo, hi)| addr >= *lo && addr < *hi);
+    let code = CodeRanges::new(&a.info);
+    let in_code = |addr: u64| code.contains(addr);
 
     let mut xrefs = Vec::new();
     for (n, i) in d.instructions.iter().enumerate() {
@@ -110,41 +134,69 @@ pub(crate) fn functions_from(
 
 /// Function ranges from the binary; an unreadable table just means "no ranges".
 pub fn soft_ranges(a: &Analysis, ctx: &Context) -> Result<Vec<(u64, u64)>> {
-    match omnidecomp_formats::function_ranges(&a.data, &a.info, ctx) {
-        Ok(r) => Ok(r),
-        Err(e) if matches!(e.code, ErrorCode::Malformed | ErrorCode::Truncated) => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    let ranges = soft(omnidecomp_formats::function_ranges(&a.data, &a.info, ctx), UNREADABLE)?;
+    Ok(ranges.unwrap_or_default())
 }
 
 type CodeModel = (Disassembly, Vec<Symbol>, Vec<(u64, u64)>);
 
-pub(crate) fn code_model(a: &Analysis, ctx: &Context) -> Result<CodeModel> {
+/// The default sweep every whole-program analysis starts from.
+pub(crate) fn full_sweep(a: &Analysis, ctx: &Context) -> Result<Disassembly> {
     let opts = DisasmOptions {
         engine: "auto",
         arch: None,
         section: None,
         max_instructions: ctx.limits.max_instructions,
     };
-    let d = disassemble(a, &opts, ctx)?;
-    let syms = match symbols(a, ctx) {
-        Ok(s) => s.symbols,
-        Err(e) if matches!(e.code, ErrorCode::Malformed | ErrorCode::Truncated) => Vec::new(),
-        Err(e) => return Err(e),
-    };
+    disassemble(a, &opts, ctx)
+}
+
+pub(crate) fn code_model(a: &Analysis, ctx: &Context) -> Result<CodeModel> {
+    let d = full_sweep(a, ctx)?;
+    let syms = soft(symbols(a, ctx), UNREADABLE)?.map_or_else(|_| Vec::new(), |s| s.symbols);
     Ok((d, syms, soft_ranges(a, ctx)?))
 }
 
 pub fn functions(a: &Analysis, ctx: &Context) -> Result<FunctionsResult> {
     let (d, syms, ranges) = code_model(a, ctx)?;
-    functions_from(a, &d, &syms, &ranges, ctx)
+    functions_with_ranges(a, &d, &syms, &ranges, ctx)
 }
 
 /// Like `functions`, but reuses a disassembly and symbols the caller already has (no second sweep).
 pub fn functions_for(a: &Analysis, d: &Disassembly, symbols: &[Symbol], ctx: &Context) -> Result<FunctionsResult> {
-    functions_from(a, d, symbols, &soft_ranges(a, ctx)?, ctx)
+    functions_with_ranges(a, d, symbols, &soft_ranges(a, ctx)?, ctx)
 }
 
 pub(crate) fn ins_len(i: &Instruction) -> u64 {
     (i.bytes.len() / 2) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CodeRanges;
+
+    #[test]
+    fn merged_code_ranges_keep_membership() {
+        // Already sorted and merged form: touching ranges are one, a gap stays a gap.
+        let r = CodeRanges(vec![(10, 30), (40, 50)]);
+        let inside: Vec<u64> = (0..60).filter(|a| r.contains(*a)).collect();
+        assert_eq!(inside, (10..30).chain(40..50).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn overlapping_and_unordered_sections_are_merged() {
+        use omnidecomp_core::{Arch, BinaryFormatInfo, Endianness, Format, Section};
+        let sec = |at, len| Section { name: String::new(), virtual_address: at, virtual_size: len, file_offset: 0, file_size: len, executable: true };
+        let info = BinaryFormatInfo {
+            format: Format::Elf,
+            bits: 64,
+            endianness: Endianness::Little,
+            arch: Arch::X86_64,
+            machine: 62,
+            entry_point: None,
+            image_base: None,
+            sections: vec![sec(40, 10), sec(10, 15), sec(20, 10), sec(12, 2)],
+        };
+        assert_eq!(CodeRanges::new(&info).0, vec![(10, 30), (40, 50)]);
+    }
 }

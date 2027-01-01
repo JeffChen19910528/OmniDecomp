@@ -129,8 +129,7 @@ fn section_headers(r: &Reader, bits: u8, ctx: &Context) -> Result<Vec<RawSection
 }
 
 /// Reads `.symtab` and `.dynsym`. Entries with empty names, and section/file symbols, are skipped.
-pub fn symbols(data: &[u8], ctx: &Context) -> Result<SymbolsResult> {
-    let info = parse(data, ctx)?;
+pub fn symbols(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Result<SymbolsResult> {
     let (bits, big) = (info.bits, info.endianness == Endianness::Big);
     let r = Reader::new(data, big);
     let raws = section_headers(&r, bits, ctx)?;

@@ -63,7 +63,7 @@ pub fn dotnet_info(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Resul
 pub fn symbols(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Result<SymbolsResult> {
     match info.format {
         Format::Pe => pe::symbols(data, info, ctx),
-        Format::Elf => elf::symbols(data, ctx),
+        Format::Elf => elf::symbols(data, info, ctx),
         Format::MachO => macho::symbols(data, ctx),
     }
 }

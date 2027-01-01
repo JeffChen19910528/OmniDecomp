@@ -77,6 +77,17 @@ pub fn parse(data: &[u8], ctx: &Context) -> Result<BinaryFormatInfo> {
     })
 }
 
+/// `(rva, size)` of optional-header data directory `index`; `(0, 0)` when the header does not list it.
+pub(crate) fn data_directory(r: &Reader, info: &BinaryFormatInfo, index: u64) -> Result<(u64, u64)> {
+    // e_lfanew + signature and COFF header (24) + offset of NumberOfRvaAndSizes in the optional header.
+    let count_off = u64::from(r.u32(0x3c)?) + 24 + if info.bits == 64 { 108 } else { 92 };
+    if index >= u64::from(r.u32(count_off)?).min(16) {
+        return Ok((0, 0));
+    }
+    let entry = count_off + 4 + index * 8;
+    Ok((u64::from(r.u32(entry)?), u64::from(r.u32(entry + 4)?)))
+}
+
 /// Maps an RVA to a file offset through the section table; `None` if no section holds it.
 pub(crate) fn rva_to_offset(sections: &[Section], rva: u64) -> Option<u64> {
     sections.iter().find_map(|s| {
@@ -109,12 +120,7 @@ pub fn function_ranges(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> R
         return Ok(Vec::new());
     }
     let r = Reader::new(data, false);
-    let dirs_off = u64::from(r.u32(0x3c)?) + 24 + 108;
-    if u64::from(r.u32(dirs_off)?) <= 3 {
-        return Ok(Vec::new());
-    }
-    let rva = u64::from(r.u32(dirs_off + 4 + 3 * 8)?);
-    let size = u64::from(r.u32(dirs_off + 8 + 3 * 8)?);
+    let (rva, size) = data_directory(&r, info, 3)?;
     if rva == 0 || size == 0 {
         return Ok(Vec::new());
     }
@@ -146,22 +152,13 @@ pub fn function_ranges(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> R
 /// Export table and import table (by name or ordinal). Bound/delay imports are not read.
 pub fn symbols(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Result<SymbolsResult> {
     let r = Reader::new(data, false);
-    let opt = u64::from(r.u32(0x3c)?) + 4 + 20;
     let is64 = info.bits == 64;
-    let dirs_off = if is64 { opt + 108 } else { opt + 92 };
-    let ndirs = u64::from(r.u32(dirs_off)?).min(16);
-    let dir = |i: u64| -> Result<(u64, u64)> {
-        if i >= ndirs {
-            return Ok((0, 0));
-        }
-        Ok((u64::from(r.u32(dirs_off + 4 + i * 8)?), u64::from(r.u32(dirs_off + 8 + i * 8)?)))
-    };
     let image_base = info.image_base.unwrap_or(0);
     let max = ctx.limits.max_symbols;
     let mut symbols = Vec::new();
     let mut truncated = false;
 
-    let (exp_rva, exp_size) = dir(0)?;
+    let (exp_rva, exp_size) = data_directory(&r, info, 0)?;
     if exp_rva != 0 {
         let e = rva_to_offset(&info.sections, exp_rva).ok_or_else(|| malformed("export directory not mapped"))?;
         let nfuncs = u64::from(r.u32(e + 20)?);
@@ -196,7 +193,7 @@ pub fn symbols(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Result<Sy
         }
     }
 
-    let (imp_rva, _) = dir(1)?;
+    let (imp_rva, _) = data_directory(&r, info, 1)?;
     if imp_rva != 0 && !truncated {
         let base = rva_to_offset(&info.sections, imp_rva).ok_or_else(|| malformed("import directory not mapped"))?;
         let step = if is64 { 8 } else { 4 };
@@ -246,12 +243,7 @@ pub fn debug_info(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Result
     const IMAGE_DEBUG_TYPE_CODEVIEW: u32 = 2;
     const MAX_ENTRIES: u64 = 32;
     let r = Reader::new(data, false);
-    let dirs_off = u64::from(r.u32(0x3c)?) + 24 + if info.bits == 64 { 108 } else { 92 };
-    if u64::from(r.u32(dirs_off)?) <= 6 {
-        return Ok(None);
-    }
-    let rva = u64::from(r.u32(dirs_off + 4 + 6 * 8)?);
-    let size = u64::from(r.u32(dirs_off + 8 + 6 * 8)?);
+    let (rva, size) = data_directory(&r, info, 6)?;
     if rva == 0 || size == 0 {
         return Ok(None);
     }

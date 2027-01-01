@@ -1,7 +1,7 @@
 //! Disassembly of the executable sections through a registered engine.
 
 use omnidecomp_core::{
-    Arch, Context, Disassembly, Error, ErrorCode, Format, Result, Section,
+    Arch, Context, Disassembly, Error, ErrorCode, Result,
 };
 use crate::analysis::Analysis;
 
@@ -10,24 +10,6 @@ pub struct DisasmOptions<'a> {
     pub arch: Option<&'a str>,
     pub section: Option<&'a str>,
     pub max_instructions: usize,
-}
-
-/// Bytes of a section that are real code: for PE, raw data is padded up to file alignment.
-/// PE sections store RVAs, so addresses need the image base added. ELF and Mach-O store absolute addresses.
-pub(crate) fn rva_base(info: &omnidecomp_core::BinaryFormatInfo) -> u64 {
-    if info.format == Format::Pe {
-        info.image_base.unwrap_or(0)
-    } else {
-        0
-    }
-}
-
-pub(crate) fn code_len(format: Format, s: &Section) -> u64 {
-    if format == Format::Pe && s.virtual_size > 0 {
-        s.file_size.min(s.virtual_size)
-    } else {
-        s.file_size
-    }
 }
 
 pub fn disassemble(a: &Analysis, opts: &DisasmOptions, ctx: &Context) -> Result<Disassembly> {
@@ -72,12 +54,12 @@ pub fn disassemble(a: &Analysis, opts: &DisasmOptions, ctx: &Context) -> Result<
     }
 
     let max = opts.max_instructions.min(ctx.limits.max_instructions);
-    let base = rva_base(&a.info);
+    let base = a.info.address_base();
     let mut instructions = Vec::new();
     let mut truncated = false;
     for s in sections {
         ctx.check()?;
-        let len = code_len(a.info.format, s);
+        let len = s.code_len(a.info.format);
         let code = usize::try_from(s.file_offset)
             .ok()
             .zip(usize::try_from(len).ok())

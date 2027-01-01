@@ -41,11 +41,16 @@ pub fn read_input(path: &Path, ctx: &Context) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Size and SHA-256 of the input bytes.
+pub(crate) fn artifact_of(data: &[u8]) -> InputArtifact {
+    InputArtifact { size: data.len() as u64, sha256: format!("{:x}", Sha256::digest(data)) }
+}
+
 pub fn analyze(path: &Path, ctx: &Context) -> Result<Analysis> {
     let data = read_input(path, ctx)?;
     ctx.check()?;
     let info = omnidecomp_formats::parse(&data, ctx)?;
-    let artifact = InputArtifact { size: data.len() as u64, sha256: format!("{:x}", Sha256::digest(&data)) };
+    let artifact = artifact_of(&data);
     Ok(Analysis { artifact, info, data })
 }
 
@@ -63,8 +68,7 @@ pub fn java_class(path: &Path, ctx: &Context) -> Result<(InputArtifact, omnideco
         ));
     }
     let class = omnidecomp_formats::parse_java_class(&data, ctx)?;
-    let artifact = InputArtifact { size: data.len() as u64, sha256: format!("{:x}", Sha256::digest(&data)) };
-    Ok((artifact, class))
+    Ok((artifact_of(&data), class))
 }
 
 /// .NET metadata; `UnsupportedFormat` when the file is not a .NET assembly.

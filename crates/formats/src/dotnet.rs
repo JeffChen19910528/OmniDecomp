@@ -1,7 +1,7 @@
 //! .NET (ECMA-335) metadata: CLR header, metadata root, and the Assembly / AssemblyRef / TypeDef /
 //! MethodDef tables. Nothing is executed or loaded; IL bodies are not decoded.
 
-use crate::pe::rva_to_offset;
+use crate::pe::{data_directory, rva_to_offset};
 use crate::reader::{malformed, sanitize_text, Reader};
 use omnidecomp_core::{BinaryFormatInfo, Context, DotnetAssembly, DotnetInfo, DotnetType, Format, Result};
 
@@ -159,11 +159,7 @@ pub fn dotnet_info(data: &[u8], info: &BinaryFormatInfo, ctx: &Context) -> Resul
         return Ok(None);
     }
     let r = Reader::new(data, false);
-    let dirs_off = u64::from(r.u32(0x3c)?) + 24 + if info.bits == 64 { 108 } else { 92 };
-    if u64::from(r.u32(dirs_off)?) <= 14 {
-        return Ok(None);
-    }
-    let (clr_rva, clr_size) = (u64::from(r.u32(dirs_off + 4 + 14 * 8)?), r.u32(dirs_off + 8 + 14 * 8)?);
+    let (clr_rva, clr_size) = data_directory(&r, info, 14)?;
     if clr_rva == 0 || clr_size == 0 {
         return Ok(None);
     }

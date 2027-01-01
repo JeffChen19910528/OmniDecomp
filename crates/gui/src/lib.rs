@@ -3,6 +3,7 @@
 //! the input file is never executed or loaded.
 
 mod cjk;
+mod filter;
 mod i18n;
 mod appearance;
 mod loading;
@@ -21,7 +22,7 @@ use i18n::tr;
 pub use loading::FilePicker;
 use loading::native_picker;
 use plugin_ui::PluginUi;
-use widgets::sorted_rows;
+use filter::FilterCache;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
@@ -76,6 +77,8 @@ pub struct App {
     left: LeftTab,
     bottom: BottomTab,
     filter: String,
+    /// Rows matching `filter` in the list last shown.
+    filtered: FilterCache,
     query: String,
     scope: Scope,
     results: Vec<Hit>,
@@ -128,6 +131,7 @@ impl App {
             left: LeftTab::Info,
             bottom: BottomTab::Search,
             filter: String::new(),
+            filtered: FilterCache::default(),
             query: String::new(),
             scope: Scope::All,
             results: Vec::new(),
@@ -144,19 +148,12 @@ impl App {
 
     fn goto(&mut self, addr: u64) {
         let Some(l) = &self.loaded else { return };
-        if let Some(i) = l.instruction_at_or_after(addr) {
-            self.jump_row = Some(self.row_of(l, i));
+        if l.instruction_at_or_after(addr).is_some() {
+            self.jump_row = Some(l.row_at_or_after(addr));
             self.select(addr);
         } else if let Some(off) = l.file_offset_of(addr) {
             self.hex_offset = off;
         }
-    }
-
-    fn row_of(&self, l: &Loaded, instruction_index: usize) -> usize {
-        // The list is drawn in address order, so the row is the rank of this instruction's address.
-        let ins = l.instructions();
-        let addr = ins[instruction_index].address;
-        sorted_rows(l).partition_point(|i| ins[*i].address < addr)
     }
 
     fn select(&mut self, addr: u64) {

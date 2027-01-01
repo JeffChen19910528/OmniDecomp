@@ -23,13 +23,13 @@ Non-dev dependencies only. `crates/core/tests/architecture.rs` enforces this tab
 ## Inside each crate
 Each crate's `lib.rs` (or `main.rs`) only declares modules and re-exports the public API; behaviour lives in one module per responsibility. A module imports what it uses explicitly, so its `use` lines are its dependency list.
 
-`app`: `analysis` (read + parse, the `Analysis` value everything starts from) -> `disasm`, `strings` -> `functions` -> `graphs`, `report` (-> `export`); `engines` (detection of optional decompilers) and `decompile` stand apart; `output` validates result paths.
+`app`: `analysis` (read + parse, the `Analysis` value everything starts from) -> `disasm`, `strings` -> `functions` -> `flow_graph`, `call_graph`, and `collect` (one shared pass) -> `report` -> `export` (one module per format); `soft` names the errors that only mean "unavailable"; `engines` (detection of optional decompilers) and `decompile` stand apart; `output` validates result paths.
 
-`viewmodel`: `loaded` (the model of one file) with `search`; `task` (background load); `jobs` (plugin management and decompile jobs); `graph` (layout); `settings`, `mnemonic`.
+`viewmodel`: `loaded` (the model of one file) with `search`; `task` (background load); `jobs` (plugin management and decompile jobs); `graph` (layout); `search` also filters the lists; `settings`, `mnemonic`.
 
 `cli`: `args` (grammar) -> `session` (limits, Ctrl-C, plugin locations) -> `commands::{binary, graphs, managed, report, plugins}` -> `output` helpers. `main.rs` only wires them and maps errors to exit codes.
 
-`gui`: `App` (state and the frame loop) in `lib.rs`; `loading` (file dialog, background load), `appearance` (language, fonts, theme), `panels::*` (one file per screen area), `widgets` (drawing helpers), `plugin_ui` (plugins and decompile tabs, consent windows), `i18n` and `cjk` (interface language). Panels hold no state of their own.
+`gui`: `App` (state and the frame loop) in `lib.rs`; `loading` (file dialog, background load), `appearance` (language, fonts, theme), `panels::*` (one file per screen area), `widgets` (drawing helpers), `filter` (cached list filtering), `plugin_ui` (plugins and decompile tabs, consent windows), `i18n` and `cjk` (interface language). Panels hold no state of their own.
 
 ## Data rules
 Unknown data is `null`/`unknown` with a confidence level. Disassembly and decompiler output are separate kinds and are labelled with engine and version. Text from files and from external programs is untrusted: it is sanitized and shown as plain text.

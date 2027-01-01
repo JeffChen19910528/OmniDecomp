@@ -3,7 +3,6 @@
 use crate::i18n::{trf, Lang};
 use eframe::egui::{self, Color32, FontId, RichText};
 use omnidecomp_viewmodel::graph::GraphLayout;
-use omnidecomp_viewmodel::Loaded;
 
 /// egui reports the second of two quick clicks as a *triple* click when another click happened less than
 /// 0.6 s before them (for example a tab click right before), so both count as a double click here.
@@ -81,15 +80,4 @@ pub(crate) fn draw_graph(ui: &mut egui::Ui, layout: &GraphLayout, selected: Opti
         }
     });
     result
-}
-
-/// Instruction indices in address order (cheap: the view model already keeps them sorted internally,
-/// and linear sweeps are almost always ascending, so the identity order is returned when it is sorted).
-pub(crate) fn sorted_rows(l: &Loaded) -> Vec<usize> {
-    let ins = l.instructions();
-    let mut v: Vec<usize> = (0..ins.len()).collect();
-    if !ins.windows(2).all(|w| w[0].address <= w[1].address) {
-        v.sort_by_key(|i| ins[*i].address);
-    }
-    v
 }

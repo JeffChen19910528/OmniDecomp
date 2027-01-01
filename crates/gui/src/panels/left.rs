@@ -3,6 +3,7 @@
 use crate::i18n::{tr, trf};
 use crate::{App, LeftTab};
 use eframe::egui::{self, Color32, FontId, RichText};
+use omnidecomp_viewmodel::List;
 
 impl App {
     pub(crate) fn left_panel(&mut self, ui: &mut egui::Ui) {
@@ -59,16 +60,14 @@ impl App {
             }
             LeftTab::Functions => {
                 ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr(lang, "filter by name or address")));
-                let f = self.filter.to_lowercase();
-                let rows: Vec<&omnidecomp_core::FunctionInfo> = l.functions.as_ref().map_or(Vec::new(), |r| {
-                    r.functions.iter().filter(|x| f.is_empty() || x.name.as_deref().unwrap_or("").to_lowercase().contains(&f) || format!("{:x}", x.address).contains(&f)).collect()
-                });
+                let all = l.functions.as_ref().map_or(&[][..], |r| &r.functions);
+                let rows = self.filtered.rows(l, List::Functions, &self.filter);
                 if l.functions.is_none() {
                     ui.label(tr(lang, "Functions unavailable for this file (see Log)."));
                 }
                 let h = ui.text_style_height(&egui::TextStyle::Monospace);
                 egui::ScrollArea::vertical().show_rows(ui, h, rows.len(), |ui, range| {
-                    for x in &rows[range] {
+                    for x in rows[range].iter().map(|i| &all[*i]) {
                         let size = x.size.map_or("?".to_string(), |s| format!("{s:#x}"));
                         let text = format!("{}  {:<8} {} {}  {} [{}/{}]", self.settings.format_address(x.address, bits), "", tr(lang, "size"), size, x.name.as_deref().unwrap_or("sub_unnamed"), x.source, x.confidence);
                         if ui.selectable_label(self.selected == Some(x.address), RichText::new(text).font(font.clone())).clicked() {
@@ -79,11 +78,10 @@ impl App {
             }
             LeftTab::Symbols => {
                 ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr(lang, "filter by name")));
-                let f = self.filter.to_lowercase();
-                let rows: Vec<&omnidecomp_core::Symbol> = l.symbols.iter().filter(|s| f.is_empty() || s.name.to_lowercase().contains(&f)).collect();
+                let rows = self.filtered.rows(l, List::Symbols, &self.filter);
                 let h = ui.text_style_height(&egui::TextStyle::Monospace);
                 egui::ScrollArea::vertical().show_rows(ui, h, rows.len(), |ui, range| {
-                    for s in &rows[range] {
+                    for s in rows[range].iter().map(|i| &l.symbols[*i]) {
                         let addr = s.address.map_or(tr(lang, "(import)").to_string(), |a| self.settings.format_address(a, bits));
                         let text = format!("{addr}  {}  [{}]", s.name, s.kind);
                         if ui.selectable_label(false, RichText::new(text).font(font.clone())).clicked() {
@@ -94,12 +92,11 @@ impl App {
             }
             LeftTab::Strings => {
                 ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr(lang, "filter text")));
-                let f = self.filter.to_lowercase();
-                let rows: Vec<&omnidecomp_core::StringHit> = l.strings.strings.iter().filter(|s| f.is_empty() || s.text.to_lowercase().contains(&f)).collect();
+                let rows = self.filtered.rows(l, List::Strings, &self.filter);
                 let h = ui.text_style_height(&egui::TextStyle::Monospace);
                 let mut hex_jump = None;
                 egui::ScrollArea::vertical().show_rows(ui, h, rows.len(), |ui, range| {
-                    for s in &rows[range] {
+                    for s in rows[range].iter().map(|i| &l.strings.strings[*i]) {
                         let text = format!("{:#08x}  {}", s.offset, s.text);
                         if ui.selectable_label(false, RichText::new(text).font(font.clone())).clicked() {
                             hex_jump = Some(s.offset);

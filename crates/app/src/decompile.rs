@@ -3,9 +3,8 @@
 use omnidecomp_core::{
     Context, Error, ErrorCode, InputArtifact, Result,
 };
-use sha2::{Digest, Sha256};
 use std::path::Path;
-use crate::analysis::read_input;
+use crate::analysis::{artifact_of, read_input};
 
 /// Result of an external decompiler run. `text` comes from a third-party program and is untrusted.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -23,7 +22,7 @@ pub struct DecompileResult {
 /// Which language runtime a file belongs to. Native code has no decompiler here and is refused.
 pub fn detect_runtime(path: &Path, ctx: &Context) -> Result<(&'static str, InputArtifact)> {
     let data = read_input(path, ctx)?;
-    let artifact = InputArtifact { size: data.len() as u64, sha256: format!("{:x}", Sha256::digest(&data)) };
+    let artifact = artifact_of(&data);
     if data.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         match omnidecomp_formats::parse_java_class(&data, ctx) {
             Ok(_) => return Ok(("java", artifact)),

@@ -4,7 +4,7 @@ use crate::i18n::{tr, trf};
 use crate::{App, BottomTab};
 use eframe::egui::{self, RichText};
 use omnidecomp_viewmodel::{
-    parse_address, HitKind, Scope,
+    HitKind, Scope,
 };
 
 impl App {
@@ -100,6 +100,5 @@ impl App {
                 }
             }
         }
-        let _ = parse_address;
     }
 }

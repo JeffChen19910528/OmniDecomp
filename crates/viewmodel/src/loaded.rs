@@ -2,7 +2,7 @@
 
 use omnidecomp_app::{self as app, Analysis, DisasmOptions};
 use omnidecomp_core::{
-    CallGraph, CfgResult, Context, DebugInfo, Disassembly, DotnetInfo, Error, ErrorCode, Format, FunctionsResult, Limits, Symbol,
+    CallGraph, CfgResult, Context, DebugInfo, Disassembly, DotnetInfo, Error, ErrorCode, FunctionsResult, Limits, Symbol,
     StringsResult,
 };
 use std::collections::HashMap;
@@ -24,6 +24,10 @@ pub struct Loaded {
     pub notes: Vec<String>,
     /// Indices into `disasm.instructions` sorted by address, for binary search.
     pub(crate) by_addr: Vec<usize>,
+    /// First symbol at each address (index into `symbols`).
+    pub(crate) symbol_at: HashMap<u64, usize>,
+    /// Function ranges from the binary's unwind tables, read once at load.
+    pub(crate) ranges: Vec<(u64, u64)>,
     pub(crate) xrefs_to: HashMap<u64, Vec<usize>>,
     pub(crate) xrefs_from: HashMap<u64, Vec<usize>>,
     pub(crate) call_graph: OnceLock<CallGraph>,
@@ -55,33 +59,16 @@ pub fn load_gated(
 
     progress("disassembling");
     let opts = DisasmOptions { engine: "auto", arch: None, section: None, max_instructions: ctx.limits.max_instructions };
-    let disasm = match app::disassemble(&analysis, &opts, ctx_ref) {
-        Ok(d) => Some(d),
-        Err(e) if is_soft(&e) => {
-            notes.push(format!("disassembly unavailable: {}", e.message));
-            None
-        }
-        Err(e) => return Err(e),
-    };
+    let disasm = optional(app::disassemble(&analysis, &opts, ctx_ref), "disassembly", &mut notes)?;
     progress("symbols");
-    let symbols = match app::symbols(&analysis, ctx_ref) {
-        Ok(s) => s.symbols,
-        Err(e) if is_soft(&e) => {
-            notes.push(format!("symbols unavailable: {}", e.message));
-            Vec::new()
-        }
-        Err(e) => return Err(e),
-    };
+    let symbols = optional(app::symbols(&analysis, ctx_ref), "symbols", &mut notes)?.map_or_else(Vec::new, |s| s.symbols);
     progress("recovering functions");
+    let mut ranges = Vec::new();
     let functions = match &disasm {
-        Some(d) => match app::functions_for(&analysis, d, &symbols, ctx_ref) {
-            Ok(f) => Some(f),
-            Err(e) if is_soft(&e) => {
-                notes.push(format!("functions unavailable: {}", e.message));
-                None
-            }
-            Err(e) => return Err(e),
-        },
+        Some(d) => {
+            ranges = app::soft_ranges(&analysis, ctx_ref)?;
+            optional(app::functions_with_ranges(&analysis, d, &symbols, &ranges, ctx_ref), "functions", &mut notes)?
+        }
         None => None,
     };
     progress("strings");
@@ -109,13 +96,27 @@ pub fn load_gated(
             xrefs_from.entry(x.from).or_default().push(i);
         }
     }
+    let mut symbol_at = HashMap::new();
+    for (i, s) in symbols.iter().enumerate() {
+        if let Some(a) = s.address {
+            symbol_at.entry(a).or_insert(i);
+        }
+    }
     let name = path.file_name().map_or_else(|| "(unnamed)".to_string(), |n| n.to_string_lossy().into_owned());
-    Ok(Loaded { name, analysis, disasm, functions, symbols, strings, debug, dotnet, notes, by_addr, xrefs_to, xrefs_from, call_graph: OnceLock::new() })
+    Ok(Loaded { name, analysis, disasm, functions, symbols, strings, debug, dotnet, notes, by_addr, symbol_at, ranges, xrefs_to, xrefs_from, call_graph: OnceLock::new() })
 }
 
-/// Errors that mean "this capability is not available for this file" rather than a failed load.
-fn is_soft(e: &Error) -> bool {
-    matches!(e.code, ErrorCode::UnsupportedArch | ErrorCode::Malformed | ErrorCode::Truncated)
+/// `None` plus a note when the error means "this capability is not available for this file";
+/// any other error fails the load.
+fn optional<T>(r: Result<T, Error>, what: &str, notes: &mut Vec<String>) -> Result<Option<T>, Error> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if matches!(e.code, ErrorCode::UnsupportedArch | ErrorCode::Malformed | ErrorCode::Truncated) => {
+            notes.push(format!("{what} unavailable: {}", e.message));
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 impl Loaded {
@@ -133,9 +134,7 @@ impl Loaded {
         let (Some(d), Some(f)) = (self.disasm.as_ref(), self.functions.as_ref()) else {
             return Err(Error::new(ErrorCode::UnsupportedArch, "no disassembly available for this file"));
         };
-        let ctx = Context::new(limits);
-        let ranges = app::soft_ranges(&self.analysis, &ctx)?;
-        app::cfg_for(d, f, &ranges, function, &ctx)
+        app::cfg_for(d, f, &self.ranges, function, &Context::new(limits))
     }
 
     /// Whole-program call graph, computed once on first use.
@@ -148,32 +147,31 @@ impl Loaded {
         self.disasm.as_ref().map_or(&[], |d| &d.instructions)
     }
 
+    /// Instruction indices in address order: row `n` of a listing is `instructions()[rows()[n]]`.
+    pub fn rows(&self) -> &[usize] {
+        &self.by_addr
+    }
+
+    /// Row (position in `rows()`) of the first instruction at or after `addr`.
+    pub fn row_at_or_after(&self, addr: u64) -> usize {
+        let ins = self.instructions();
+        self.by_addr.partition_point(|i| ins[*i].address < addr)
+    }
+
     /// Index (in `instructions()`) of the instruction starting exactly at `addr`.
     pub fn instruction_at(&self, addr: u64) -> Option<usize> {
         let ins = self.instructions();
-        let pos = self.by_addr.partition_point(|i| ins[*i].address < addr);
-        self.by_addr.get(pos).copied().filter(|i| ins[*i].address == addr)
+        self.instruction_at_or_after(addr).filter(|i| ins[*i].address == addr)
     }
 
     /// Index of the instruction at `addr` or the closest one after it (for "go to address").
     pub fn instruction_at_or_after(&self, addr: u64) -> Option<usize> {
-        let ins = self.instructions();
-        let pos = self.by_addr.partition_point(|i| ins[*i].address < addr);
-        self.by_addr.get(pos).copied()
-    }
-
-    fn base(&self) -> u64 {
-        let i = &self.analysis.info;
-        if i.format == Format::Pe {
-            i.image_base.unwrap_or(0)
-        } else {
-            0
-        }
+        self.by_addr.get(self.row_at_or_after(addr)).copied()
     }
 
     /// File offset of a virtual address, if a section with file data maps it.
     pub fn file_offset_of(&self, addr: u64) -> Option<u64> {
-        let base = self.base();
+        let base = self.analysis.info.address_base();
         self.analysis.info.sections.iter().find_map(|s| {
             let start = base.wrapping_add(s.virtual_address);
             let delta = addr.checked_sub(start)?;
@@ -183,7 +181,7 @@ impl Loaded {
 
     /// Virtual address that a file offset maps to, if a section covers it.
     pub fn address_of_offset(&self, off: u64) -> Option<u64> {
-        let base = self.base();
+        let base = self.analysis.info.address_base();
         self.analysis.info.sections.iter().find_map(|s| {
             let delta = off.checked_sub(s.file_offset)?;
             (s.file_size > 0 && delta < s.file_size).then(|| base.wrapping_add(s.virtual_address).wrapping_add(delta))
@@ -221,8 +219,10 @@ impl Loaded {
     pub fn name_at(&self, addr: u64) -> Option<&str> {
         self.functions
             .as_ref()
-            .and_then(|f| f.functions.iter().find(|x| x.address == addr))
-            .and_then(|x| x.name.as_deref())
-            .or_else(|| self.symbols.iter().find(|s| s.address == Some(addr)).map(|s| s.name.as_str()))
+            .and_then(|r| {
+                let f = &r.functions; // sorted by address
+                f.binary_search_by_key(&addr, |x| x.address).ok().and_then(|i| f[i].name.as_deref())
+            })
+            .or_else(|| self.symbol_at.get(&addr).and_then(|i| self.symbols.get(*i)).map(|s| s.name.as_str()))
     }
 }

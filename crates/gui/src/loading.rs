@@ -75,6 +75,7 @@ impl App {
                     self.selected = None;
                     self.graph = None;
                     self.results.clear();
+                    self.filtered.clear();
                     self.hex_offset = 0;
                     self.jump_row = if l.instructions().is_empty() { None } else { Some(0) };
                     self.loaded = Some(l);

@@ -70,6 +70,35 @@ impl Loaded {
     }
 }
 
+impl Loaded {
+    /// Positions in the chosen list whose name, text or address contains `needle` (case-insensitive);
+    /// all of them when `needle` is empty.
+    pub fn filter(&self, list: List, needle: &str) -> Vec<usize> {
+        let f = needle.to_lowercase();
+        let has = |s: &str| s.to_lowercase().contains(&f);
+        fn matching<T>(items: &[T], keep: impl Fn(&T) -> bool) -> Vec<usize> {
+            items.iter().enumerate().filter(|(_, x)| keep(x)).map(|(i, _)| i).collect()
+        }
+        match list {
+            List::Functions => self.functions.as_ref().map_or_else(Vec::new, |r| {
+                matching(&r.functions, |x| {
+                    f.is_empty() || has(x.name.as_deref().unwrap_or("")) || format!("{:x}", x.address).contains(&f)
+                })
+            }),
+            List::Symbols => matching(&self.symbols, |s| f.is_empty() || has(&s.name)),
+            List::Strings => matching(&self.strings.strings, |s| f.is_empty() || has(&s.text)),
+        }
+    }
+}
+
+/// The lists that can be filtered as the user types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Functions,
+    Symbols,
+    Strings,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     All,
